@@ -51,6 +51,14 @@
         .meta-item { display: flex; align-items: center; gap: 5px; }
         .empty { text-align: center; color: #b0457a; padding: 40px 0; font-size: 0.9rem; }
 
+        /* ===== Trailer: tahan kartu video untuk melihat cuplikan ===== */
+        .video-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+        .video-card img { -webkit-user-drag: none; }
+        .trailer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; z-index: 1; pointer-events: none; }
+        .trailer-badge { position: absolute; top: 8px; right: 8px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 0.7rem; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+        .thumbnail-container.previewing .play-icon-overlay, .thumbnail-container.previewing .trailer-badge { display: none; }
+        .thumbnail-container.previewing::after { content: 'TRAILER'; position: absolute; left: 8px; bottom: 8px; z-index: 2; background: #ec4899; color: #fff; font-size: 0.65rem; font-weight: 800; letter-spacing: 1px; padding: 2px 8px; border-radius: 8px; pointer-events: none; }
+
         /* ===== Mode gelap ===== */
         html[data-theme="dark"] body { background: linear-gradient(160deg,#16080f 0%,#210d19 50%,#180a12 100%) fixed; color: #f6dbe8; }
         html[data-theme="dark"] header { background-color: rgba(34,14,25,0.6); border-bottom-color: rgba(244,114,182,0.2); }
@@ -146,6 +154,55 @@
             searchInput.focus();
         });
 
+        // Tahan kartu video (sekitar 0,5 detik) untuk memutar trailer tanpa suara. Lepas untuk berhenti.
+        // Ketuk biasa tetap membuka halaman nonton.
+        function attachTrailer(card, thumb, src) {
+            const HOLD_MS = 450;     // lama menahan sebelum trailer tampil
+            const PREP_MS = 200;     // mulai memuat file sedikit lebih awal (tidak memuat kalau hanya mengetuk/menggulir)
+            let t1 = null, t2 = null, vid = null, held = false;
+
+            function prepare() {
+                if (vid) return vid;
+                const v = document.createElement('video');
+                v.className = 'trailer';
+                v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
+                v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+                v.disablePictureInPicture = true;
+                v.addEventListener('error', () => { if (vid === v) stop(); });
+                v.src = src;
+                vid = v;
+                return v;
+            }
+            function stop() {
+                clearTimeout(t1); clearTimeout(t2);
+                const v = vid;
+                vid = null;
+                if (v) { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); }
+                thumb.classList.remove('previewing');
+            }
+            function show() {
+                held = true;
+                const v = prepare();
+                thumb.appendChild(v);
+                thumb.classList.add('previewing');
+                const p = v.play();
+                if (p && p.catch) p.catch(() => { if (vid === v) stop(); });
+            }
+
+            card.addEventListener('pointerdown', e => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                stop();
+                held = false;
+                t1 = setTimeout(prepare, PREP_MS);
+                t2 = setTimeout(show, HOLD_MS);
+            });
+            ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => card.addEventListener(t, stop));
+            // setelah menahan lama, jangan ikut membuka halaman nonton saat jari dilepas
+            card.addEventListener('click', e => { if (held) { e.preventDefault(); held = false; } });
+            card.addEventListener('contextmenu', e => e.preventDefault());
+            card.addEventListener('dragstart', e => e.preventDefault());
+        }
+
         function render(filter = '') {
             listEl.innerHTML = '';
             pagerEl.innerHTML = '';
@@ -192,6 +249,13 @@
                 const play = document.createElement('i');
                 play.className = 'far fa-play-circle play-icon-overlay';
                 thumb.append(img, play);
+                if (v.preview) {   // video yang punya trailer: beri ikon kecil dan aktifkan "tahan untuk lihat"
+                    const badge = document.createElement('div');
+                    badge.className = 'trailer-badge';
+                    badge.innerHTML = '<i class="fas fa-film"></i>';
+                    thumb.appendChild(badge);
+                    attachTrailer(a, thumb, v.preview);
+                }
 
                 const title = document.createElement('div');
                 title.className = 'video-title';

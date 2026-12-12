@@ -1,5 +1,5 @@
 // Service worker: bikin web bisa di-install, dan semua gambar (thumbnail) ikut tersimpan di HP.
-const CACHE = 'doll18-v4';
+const CACHE = 'doll18-v5';
 const SHELL = [
   './', 'index.html', 'watch.html', 'tags.html', 'app.js', 'manifest.json',
   'icon-192.png', 'icon-512.png', 'logo-bg.png', 'solid.css'
@@ -41,6 +41,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return; // video, font, API GitHub: langsung ke jaringan
+  if (url.pathname.includes('/previews/')) return; // klip trailer: langsung ke jaringan (streaming/Range, tidak ikut di-cache)
 
   // Gambar thumbnail: ambil dari cache dulu (cepat & jalan offline)
   if (url.pathname.includes('/thumbs/')) {

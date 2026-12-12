@@ -81,6 +81,8 @@
         .item button { background: transparent; border: 1px solid rgba(244,114,182,0.4); color: #e11d48; border-radius: 6px; padding: 12px 14px; cursor: pointer; }
         .item button:hover { background: #fce7f3; }
         .empty { font-size: 0.85rem; color: #b0457a; }
+        .hint { font-size: 0.75rem; color: #b0457a; margin-top: 6px; line-height: 1.4; }
+        html[data-theme="dark"] .hint { color: #c98aa9; }
 
         /* ===== Mode gelap ===== */
         html[data-theme="dark"] body { background: linear-gradient(160deg,#16080f 0%,#210d19 50%,#180a12 100%) fixed; color: #f6dbe8; }
@@ -217,6 +219,11 @@
             <input type="file" id="thumb" accept="image/*" required>
             <img id="preview" class="preview" alt="Preview thumbnail">
 
+            <label for="clip">Trailer / cuplikan (opsional)</label>
+            <input type="file" id="clip" accept="video/mp4,video/webm">
+            <div class="hint">Klip pendek 3-8 detik, tanpa suara, maksimal 8 MB (MP4 atau WebM). Diputar di beranda saat kartu video ditahan.</div>
+            <video id="clip-preview" class="preview" muted loop playsinline controls></video>
+
             <button type="submit" class="btn"><i class="fas fa-plus"></i> Tambah ke Daftar</button>
             <div class="msg" id="msg"></div>
         </form>
@@ -229,7 +236,7 @@
                 <summary style="cursor:pointer;color:#9d174d">Cara manual (tanpa token)</summary>
                 <ol>
                     <li>Download <code>videos.json</code> lalu ganti file lama di repo.</li>
-                    <li>Download tiap thumbnail lalu taruh di folder <code>thumbs/</code> di repo.</li>
+                    <li>Download tiap thumbnail lalu taruh di folder <code>thumbs/</code> di repo, dan tiap trailer (kalau ada) di folder <code>previews/</code>.</li>
                 </ol>
                 <button type="button" class="btn secondary" id="dl-json"><i class="fas fa-download"></i> Download videos.json</button>
                 <div id="dl-thumbs"></div>
@@ -331,6 +338,66 @@
             }
         });
 
+        // ===== Trailer (klip pendek) =====
+        const MAX_CLIP = 8 * 1024 * 1024;
+        const clipInput = document.getElementById('clip');
+        const clipPreview = document.getElementById('clip-preview');
+        let clipFile = null;
+        let clipUrl = null;
+
+        function clipExt(file) { return file.type === 'video/webm' ? 'webm' : 'mp4'; }
+
+        // kembalikan pesan error kalau file tidak layak dipakai, atau '' kalau aman
+        function checkClip(file) {
+            if (!/^video\/(mp4|webm)$/.test(file.type)) return 'Trailer harus berformat MP4 atau WebM.';
+            if (file.size > MAX_CLIP) return 'Trailer terlalu besar (' + (file.size / 1048576).toFixed(1) + ' MB). Maksimal 8 MB.';
+            return '';
+        }
+
+        function resetClip() {
+            clipFile = null;
+            if (clipUrl) { URL.revokeObjectURL(clipUrl); clipUrl = null; }
+            clipPreview.pause();
+            clipPreview.removeAttribute('src');
+            clipPreview.classList.remove('show');
+        }
+
+        clipInput.addEventListener('change', () => {
+            resetClip();
+            const f = clipInput.files[0];
+            if (!f) return;
+            const err = checkClip(f);
+            if (err) { clipInput.value = ''; return showMsg(err, false); }
+            clipFile = f;
+            clipUrl = URL.createObjectURL(f);
+            clipPreview.src = clipUrl;
+            clipPreview.classList.add('show');
+            clipPreview.play().catch(() => {});
+        });
+
+        // Tambah/ganti trailer untuk video yang sudah ada di daftar
+        const clipPicker = document.createElement('input');
+        clipPicker.type = 'file';
+        clipPicker.accept = 'video/mp4,video/webm';
+        let clipTarget = null;
+        clipPicker.addEventListener('change', () => {
+            const f = clipPicker.files[0];
+            clipPicker.value = '';
+            const v = clipTarget;
+            clipTarget = null;
+            if (!f || !v) return;
+            const err = checkClip(f);
+            if (err) return showMsg(err, false);
+            const path = 'previews/' + v.id + '.' + clipExt(f);
+            pending = pending.filter(x => x.path !== v.preview);   // buang trailer lama yang belum terkirim
+            v.preview = path;
+            pending.push({ path, blob: f });
+            dirty = true;
+            showMsg('Trailer untuk "' + v.title + '" siap. Tekan "Publikasikan ke GitHub".', true);
+            refresh();
+        });
+        function pickClipFor(v) { clipTarget = v; clipPicker.click(); }
+
         form.addEventListener('submit', e => {
             e.preventDefault();
             const title = document.getElementById('title').value.trim();
@@ -345,14 +412,17 @@
 
             const tags = parseTags(document.getElementById('tags').value);
             const category = document.getElementById('category').value;
-            working.push({ id, title, url, ...(category ? { category } : {}), ...(tags.length ? { tags } : {}), thumb: path, createdAt: new Date().toISOString() });
+            const clipPath = clipFile ? 'previews/' + id + '.' + clipExt(clipFile) : '';
+            working.push({ id, title, url, ...(category ? { category } : {}), ...(tags.length ? { tags } : {}), thumb: path, ...(clipPath ? { preview: clipPath } : {}), createdAt: new Date().toISOString() });
             pending.push({ path, blob: thumbBlob });
+            if (clipPath) pending.push({ path: clipPath, blob: clipFile });
             previews[path] = thumbUrl;
             newIds.add(id);
 
             thumbUrl = null; // dipakai oleh daftar, jangan di-revoke
             thumbBlob = null;
             form.reset();
+            resetClip();
             preview.classList.remove('show');
             showMsg('Video ditambahkan. Tekan "Publikasikan ke GitHub" di bawah.', true);
             refresh();
@@ -371,8 +441,8 @@
                 b.type = 'button';
                 b.className = 'btn secondary';
                 b.innerHTML = '<i class="fas fa-image"></i> ';
-                b.append('Download ' + p.path.replace('thumbs/', ''));
-                b.addEventListener('click', () => downloadBlob(p.blob, p.path.replace('thumbs/', '')));
+                b.append('Download ' + p.path.split('/').pop());
+                b.addEventListener('click', () => downloadBlob(p.blob, p.path.split('/').pop()));
                 box.appendChild(b);
             });
             publishBox.classList.toggle('show', newIds.size > 0 || working.length !== original.length || dirty);
@@ -413,7 +483,7 @@
                 del.addEventListener('click', () => {
                     if (!confirm('Hapus "' + v.title + '" dari daftar?\n(Berlaku setelah kamu tekan Publikasikan ke GitHub)')) return;
                     working = working.filter(x => x.id !== v.id);
-                    pending = pending.filter(x => x.path !== v.thumb);
+                    pending = pending.filter(x => x.path !== v.thumb && x.path !== v.preview);
                     newIds.delete(v.id);
                     refresh();
                 });
@@ -446,7 +516,14 @@
                     refresh();
                 });
 
-                row.append(img, t, edit, del);
+                const clipBtn = document.createElement('button');
+                clipBtn.className = 'edit';
+                clipBtn.innerHTML = '<i class="fas fa-film"></i>';
+                clipBtn.title = v.preview ? 'Ganti trailer' : 'Tambah trailer';
+                clipBtn.style.opacity = v.preview ? '1' : '0.5';
+                clipBtn.addEventListener('click', () => pickClipFor(v));
+
+                row.append(img, t, clipBtn, edit, del);
                 box.appendChild(row);
             });
         }
@@ -541,9 +618,14 @@
                 // 1. kirim thumbnail
                 for (const p of pending) {
                     showMsg('Mengirim ' + p.path + '...', true);
+                    // kalau file bernama sama sudah ada (misalnya mengganti trailer), GitHub butuh sha-nya
+                    let fileSha;
+                    const ex = await gh(p.path);
+                    if (ex.ok) fileSha = (await ex.json()).sha;
+                    else if (ex.status !== 404) throw new Error(await ghError(ex));
                     const res = await gh(p.path, {
                         method: 'PUT',
-                        body: JSON.stringify({ message: 'tambah thumbnail ' + p.path, content: await blobToBase64(p.blob) })
+                        body: JSON.stringify({ message: 'tambah ' + p.path, content: await blobToBase64(p.blob), ...(fileSha ? { sha: fileSha } : {}) })
                     });
                     if (!res.ok) throw new Error(await ghError(res));
                 }
