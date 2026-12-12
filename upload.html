@@ -219,9 +219,11 @@
             <input type="file" id="thumb" accept="image/*" required>
             <img id="preview" class="preview" alt="Preview thumbnail">
 
+            <label for="clip-start">Trailer: mulai dari menit berapa (opsional)</label>
+            <input type="text" id="clip-start" placeholder="contoh: 1:30. Kosong = otomatis" autocomplete="off">
             <label for="clip">Trailer / cuplikan (opsional)</label>
-            <input type="file" id="clip" accept="video/mp4,video/webm">
-            <div class="hint">Klip pendek 3-8 detik, tanpa suara, maksimal 8 MB (MP4 atau WebM). Diputar di beranda saat kartu video ditahan.</div>
+            <input type="file" id="clip" accept="video/*">
+            <div class="hint">Pilih video penuh dari HP atau komputermu, lalu trailer 5 detik dibuat otomatis di browser ini (tanpa suara, tidak ada yang diunggah ke pihak lain). Atau pilih klip jadi (maks 12 detik dan 8 MB). Diputar di beranda saat kartu video ditahan. Mau menentukan bagian trailernya? Isi kolom "mulai dari" dulu sebelum memilih file.</div>
             <video id="clip-preview" class="preview" muted loop playsinline controls></video>
 
             <button type="submit" class="btn"><i class="fas fa-plus"></i> Tambah ke Daftar</button>
@@ -339,19 +341,129 @@
         });
 
         // ===== Trailer (klip pendek) =====
+        // Pilih klip jadi (maks 12 detik) atau video penuh. Video penuh dipotong otomatis jadi trailer 5 detik
+        // langsung di browser ini (tidak ada yang diunggah ke pihak lain).
         const MAX_CLIP = 8 * 1024 * 1024;
+        const CLIP_MAX_SEC = 12;     // klip sependek ini dipakai apa adanya
+        const CLIP_AUTO_SEC = 5;     // panjang trailer otomatis
         const clipInput = document.getElementById('clip');
+        const clipStartInput = document.getElementById('clip-start');
         const clipPreview = document.getElementById('clip-preview');
         let clipFile = null;
         let clipUrl = null;
+        let clipBusy = false;
 
-        function clipExt(file) { return file.type === 'video/webm' ? 'webm' : 'mp4'; }
+        function clipExt(file) { return file.type === 'video/mp4' ? 'mp4' : 'webm'; }
 
         // kembalikan pesan error kalau file tidak layak dipakai, atau '' kalau aman
         function checkClip(file) {
             if (!/^video\/(mp4|webm)$/.test(file.type)) return 'Trailer harus berformat MP4 atau WebM.';
             if (file.size > MAX_CLIP) return 'Trailer terlalu besar (' + (file.size / 1048576).toFixed(1) + ' MB). Maksimal 8 MB.';
             return '';
+        }
+
+        // "90", "1:30", "01:05:10" -> detik (NaN kalau kosong atau salah)
+        function parseClock(text) {
+            const s = String(text || '').trim();
+            if (!s) return NaN;
+            const parts = s.split(':').map(x => x.trim());
+            if (parts.length > 3 || parts.some(p => !/^\d+(\.\d+)?$/.test(p))) return NaN;
+            return parts.reduce((acc, p) => acc * 60 + parseFloat(p), 0);
+        }
+
+        function loadVideoMeta(file) {
+            return new Promise((resolve, reject) => {
+                const url = URL.createObjectURL(file);
+                const v = document.createElement('video');
+                v.preload = 'auto'; v.muted = true; v.playsInline = true;
+                const fail = () => { URL.revokeObjectURL(url); reject(new Error('Browser tidak bisa membaca video ini. Coba file MP4 atau WebM.')); };
+                v.onerror = fail;
+                v.onloadedmetadata = () => {
+                    if (!v.videoWidth) return fail();
+                    resolve({ video: v, url, duration: v.duration });   // duration bisa Infinity untuk klip rekaman browser
+                };
+                v.src = url;
+            });
+        }
+
+        // Rekam potongan video (mulai startSec, panjang lenSec) ke WebM kecil, tanpa suara
+        function recordTrailer(meta, startSec, lenSec, onProgress) {
+            const video = meta.video;
+            return new Promise((resolve, reject) => {
+                if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream)
+                    return reject(new Error('Browser ini belum mendukung pembuatan trailer otomatis. Pakai Chrome atau Brave.'));
+                const type = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+                if (!type) return reject(new Error('Browser ini belum mendukung perekaman WebM.'));
+
+                const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+                const w = Math.max(2, Math.round(video.videoWidth * scale / 2) * 2);
+                const h = Math.max(2, Math.round(video.videoHeight * scale / 2) * 2);
+                const canvas = document.createElement('canvas');
+                canvas.width = w; canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                const rec = new MediaRecorder(canvas.captureStream(24), { mimeType: type, videoBitsPerSecond: 800000 });
+                const chunks = [];
+                rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+                rec.onerror = () => finish(new Error('Gagal merekam trailer.'));
+
+                let done = false, raf = 0;
+                const endAt = startSec + lenSec;
+                const guard = setTimeout(() => finish(new Error('Pembuatan trailer terlalu lama. Coba lagi atau pakai klip jadi.')), (lenSec + 25) * 1000);
+
+                function finish(err) {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(guard);
+                    cancelAnimationFrame(raf);
+                    video.pause();
+                    if (err) { try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {} return reject(err); }
+                    rec.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
+                    try { rec.stop(); } catch (e) { reject(e); }
+                }
+                function draw() {
+                    if (done) return;
+                    ctx.drawImage(video, 0, 0, w, h);
+                    if (onProgress) onProgress(Math.min(lenSec, Math.max(0, video.currentTime - startSec)));
+                    if (video.currentTime >= endAt || video.ended) return finish();
+                    raf = requestAnimationFrame(draw);
+                }
+                function go() {
+                    ctx.drawImage(video, 0, 0, w, h);
+                    rec.start(250);
+                    video.play().then(() => { raf = requestAnimationFrame(draw); })
+                        .catch(() => finish(new Error('Browser menolak memutar video untuk dibuat trailer.')));
+                }
+
+                if (Math.abs(video.currentTime - startSec) < 0.05) go();
+                else { video.onseeked = () => { video.onseeked = null; go(); }; video.currentTime = startSec; }
+            });
+        }
+
+        // Hasilkan File trailer siap pakai: klip pendek dipakai apa adanya, video panjang dipotong otomatis.
+        // getStartText() dipanggil hanya kalau video perlu dipotong (boleh melempar error untuk membatalkan).
+        async function prepareClip(file, getStartText, say) {
+            if (!/^video\//.test(file.type)) throw new Error('Pilih file video (MP4 atau WebM).');
+            const meta = await loadVideoMeta(file);
+            try {
+                const isShort = !isFinite(meta.duration) || meta.duration <= CLIP_MAX_SEC;
+                if (isShort && /^video\/(mp4|webm)$/.test(file.type)) {
+                    const err = checkClip(file);
+                    if (err) throw new Error(err);
+                    return file;
+                }
+                let start = parseClock(getStartText());
+                if (!isFinite(start)) start = meta.duration * 0.2;   // otomatis: sekitar 20% dari durasi
+                start = Math.min(Math.max(0, start), Math.max(0, meta.duration - CLIP_AUTO_SEC));
+                const len = Math.min(CLIP_AUTO_SEC, meta.duration);
+                const blob = await recordTrailer(meta, start, len, sec =>
+                    say('Membuat trailer otomatis... ' + Math.floor(sec) + '/' + len + ' detik. Jangan tutup halaman ini.'));
+                const out = new File([blob], 'trailer.webm', { type: 'video/webm' });
+                const err = checkClip(out);
+                if (err) throw new Error(err);
+                return out;
+            } finally {
+                URL.revokeObjectURL(meta.url);
+            }
         }
 
         function resetClip() {
@@ -362,44 +474,65 @@
             clipPreview.classList.remove('show');
         }
 
-        clipInput.addEventListener('change', () => {
+        clipInput.addEventListener('change', async () => {
             resetClip();
             const f = clipInput.files[0];
             if (!f) return;
-            const err = checkClip(f);
-            if (err) { clipInput.value = ''; return showMsg(err, false); }
-            clipFile = f;
-            clipUrl = URL.createObjectURL(f);
-            clipPreview.src = clipUrl;
-            clipPreview.classList.add('show');
-            clipPreview.play().catch(() => {});
+            clipBusy = true;
+            showMsg('Memeriksa video...', true);
+            try {
+                const out = await prepareClip(f, () => clipStartInput.value, t => showMsg(t, true));
+                clipFile = out;
+                clipUrl = URL.createObjectURL(out);
+                clipPreview.src = clipUrl;
+                clipPreview.classList.add('show');
+                clipPreview.play().catch(() => {});
+                showMsg(out === f ? 'Trailer siap.' : 'Trailer otomatis jadi (' + Math.round(out.size / 1024) + ' KB). Lanjut isi data lain, lalu tambah ke daftar.', true);
+            } catch (e) {
+                clipInput.value = '';
+                showMsg(e.message, false);
+            } finally {
+                clipBusy = false;
+            }
         });
 
         // Tambah/ganti trailer untuk video yang sudah ada di daftar
         const clipPicker = document.createElement('input');
         clipPicker.type = 'file';
-        clipPicker.accept = 'video/mp4,video/webm';
+        clipPicker.accept = 'video/*';
         let clipTarget = null;
-        clipPicker.addEventListener('change', () => {
+        clipPicker.addEventListener('change', async () => {
             const f = clipPicker.files[0];
             clipPicker.value = '';
             const v = clipTarget;
             clipTarget = null;
             if (!f || !v) return;
-            const err = checkClip(f);
-            if (err) return showMsg(err, false);
-            const path = 'previews/' + v.id + '.' + clipExt(f);
-            pending = pending.filter(x => x.path !== v.preview);   // buang trailer lama yang belum terkirim
-            v.preview = path;
-            pending.push({ path, blob: f });
-            dirty = true;
-            showMsg('Trailer untuk "' + v.title + '" siap. Tekan "Publikasikan ke GitHub".', true);
-            refresh();
+            clipBusy = true;
+            showMsg('Memeriksa video...', true);
+            try {
+                const out = await prepareClip(f, () => {
+                    const r = prompt('Video ini panjang, jadi trailer ' + CLIP_AUTO_SEC + ' detik dibuat otomatis.\nMulai dari menit berapa? (contoh: 1:30)\nKosongkan = otomatis.', '');
+                    if (r === null) throw new Error('Dibatalkan.');
+                    return r;
+                }, t => showMsg(t, true));
+                const path = 'previews/' + v.id + '.' + clipExt(out);
+                pending = pending.filter(x => x.path !== v.preview);   // buang trailer lama yang belum terkirim
+                v.preview = path;
+                pending.push({ path, blob: out });
+                dirty = true;
+                showMsg('Trailer untuk "' + v.title + '" siap. Tekan "Publikasikan ke GitHub".', true);
+                refresh();
+            } catch (e) {
+                showMsg(e.message, false);
+            } finally {
+                clipBusy = false;
+            }
         });
         function pickClipFor(v) { clipTarget = v; clipPicker.click(); }
 
         form.addEventListener('submit', e => {
             e.preventDefault();
+            if (clipBusy) return showMsg('Tunggu trailer selesai dibuat dulu.', false);
             const title = document.getElementById('title').value.trim();
             const url = document.getElementById('url').value.trim();
 
@@ -606,6 +739,7 @@
 
         const btnPublish = document.getElementById('btn-publish');
         btnPublish.addEventListener('click', async () => {
+            if (clipBusy) { showMsg('Tunggu trailer selesai dibuat dulu.', false); return; }
             if (!getToken()) {
                 showMsg('Isi dan simpan token GitHub dulu di bagian "Pengaturan GitHub" di bawah.', false);
                 tokenInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
