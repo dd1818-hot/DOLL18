@@ -1,5 +1,5 @@
 // Service worker: bikin web bisa di-install, dan semua gambar (thumbnail) ikut tersimpan di HP.
-const CACHE = 'doll18-v5';
+const CACHE = 'doll18-v6';
 const SHELL = [
   './', 'index.html', 'watch.html', 'tags.html', 'app.js', 'manifest.json',
   'icon-192.png', 'icon-512.png', 'logo-bg.png', 'solid.css'
@@ -54,7 +54,7 @@ self.addEventListener('fetch', e => {
 
   // Halaman & daftar video: jaringan dulu supaya selalu terbaru, cache sebagai cadangan offline
   e.respondWith(
-    fetch(req).then(res => {
+    fetch(req, { cache: 'no-cache' }).then(res => {   // selalu tanya server dulu (304 = hemat), jangan percaya simpanan 10 menit GitHub Pages
       if (res.ok) {
         const copy = res.clone();
         caches.open(CACHE).then(c => c.put(req, copy));
