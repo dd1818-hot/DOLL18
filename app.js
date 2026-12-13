@@ -88,11 +88,14 @@ function videoTags(v) {
 }
 
 // Kategori utama (urutan = urutan di menu). Mau tambah kategori? Tambahkan namanya di sini.
-const CATEGORIES = ['INDO', 'VIRAL', 'JAV'];
+const CATEGORIES = ['INDO', 'JAV'];
+
+// Kategori lama yang sudah dihapus -> video-nya otomatis masuk ke kategori yang masih ada
+const CATEGORY_ALIAS = { viral: 'INDO' };
 
 function videoCategory(v) {
     const c = String((v && v.category) || '').trim().toLowerCase();
-    return CATEGORIES.find(x => x.toLowerCase() === c) || '';
+    return CATEGORIES.find(x => x.toLowerCase() === c) || CATEGORY_ALIAS[c] || '';
 }
 
 // ===== Menu garis tiga: Home + Kategori + daftar Tag =====
@@ -167,7 +170,7 @@ function renderMenu() {
     home.addEventListener('click', e => { if (menuState.onPick) { e.preventDefault(); pickMenu('home', ''); } });
     body.appendChild(home);
 
-    // Kategori: INDO, VIRAL, JAV
+    // Kategori: INDO, JAV
     const catCount = {};
     (menuState.videos || []).forEach(v => { const c = videoCategory(v); if (c) catCount[c] = (catCount[c] || 0) + 1; });
     CATEGORIES.forEach(c => {
