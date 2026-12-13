@@ -105,7 +105,8 @@
         .tag-bar:empty { display: none; }
         .chip { text-transform: uppercase; flex: 0 0 auto; border: 1px solid rgba(244,114,182,0.4); background: rgba(255,255,255,0.55); color: #be185d; border-radius: 16px; padding: 6px 14px; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
         .chip.active { background: #ec4899; border-color: #ec4899; color: #fff; }
-        .card-tags { padding: 0 12px; display: flex; flex-wrap: wrap; gap: 4px; }
+        .card-tags { padding: 0 12px 12px; display: flex; flex-wrap: wrap; gap: 4px; }
+        .video-card .video-title:last-child { padding-bottom: 12px; }   /* kartu tanpa kategori: beri jarak bawah */
         .pill.cat { background: #ec4899; color: #fff; }
         .pill { text-transform: uppercase; font-size: 0.7rem; padding: 2px 8px; border-radius: 10px; background: rgba(244,114,182,0.18); color: #be185d; font-weight: 600; }
         html[data-theme="dark"] .chip { background: rgba(255,255,255,0.07); border-color: rgba(244,114,182,0.35); color: #f9a8d4; }
@@ -279,14 +280,6 @@
                 title.className = 'video-title';
                 title.textContent = v.title;
 
-                const meta = document.createElement('div');
-                meta.className = 'video-meta';
-                const item = document.createElement('div');
-                item.className = 'meta-item';
-                item.innerHTML = '<i class="far fa-clock"></i>';
-                item.append(' ' + formatDate(v.createdAt));
-                meta.appendChild(item);
-
                 const cat = videoCategory(v);
                 a.append(thumb, title);
                 if (cat) {   // hanya kategori yang tampil di kartu; tag ada di halaman Tag
@@ -298,7 +291,6 @@
                     gw.appendChild(c);
                     a.appendChild(gw);
                 }
-                a.appendChild(meta);
                 listEl.appendChild(a);
             });
 
