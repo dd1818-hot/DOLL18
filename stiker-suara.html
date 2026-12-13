@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pembuat Stiker Bersuara</title>
+<style>
+:root{--bg:#0f1a14;--card:#182820;--ink:#eaf6ee;--mut:#93b09f;--acc:#25d366;--line:#2a4034}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;padding:16px;max-width:560px;margin-inline:auto}
+h1{font-size:20px;margin:0 0 4px}
+p.sub{margin:0 0 14px;color:var(--mut);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=text],select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0f1a14;color:var(--ink);font-size:15px}
+input[type=file]{width:100%;font-size:14px;color:var(--mut)}
+input[type=color]{width:100%;height:38px;border:1px solid var(--line);border-radius:10px;background:#0f1a14}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{padding:12px;border:0;border-radius:10px;background:var(--acc);color:#06210f;font-weight:700;font-size:15px;width:100%}
+button.sec{background:#243b2e;color:var(--ink)}
+button:disabled{opacity:.4}
+.cvw{background:repeating-conic-gradient(#1d2f25 0 25%,#142219 0 50%) 0 0/20px 20px;border-radius:12px;overflow:hidden;line-height:0}
+canvas{width:100%;height:auto;aspect-ratio:1;display:block}
+.hint{font-size:12px;color:var(--mut);margin-top:6px}
+.hide{display:none}
+video#out{width:100%;border-radius:12px;margin-top:10px;background:#000}
+.val{float:right;color:var(--ink)}
+</style>
+</head>
+<body>
+<h1>🔊 Pembuat Stiker Bersuara</h1>
+<p class="sub">Semua diproses di HP/browser kamu, tidak ada yang diunggah ke server.</p>
+
+<div class="card">
+  <label style="margin-top:0">1. Pilih video / gambar / GIF</label>
+  <input type="file" id="file" accept="video/*,image/*">
+  <div class="hint">Video: maks 5 detik dipakai. Gambar diam: sampai 10 detik.</div>
+</div>
+
+<div class="card">
+  <div class="cvw"><canvas id="cv" width="512" height="512"></canvas></div>
+  <div class="row" style="margin-top:10px">
+    <button id="play" disabled>▶ Putar</button>
+    <button id="stop" class="sec" disabled>■ Stop</button>
+  </div>
+
+  <div id="startWrap">
+    <label>Mulai dari detik <span class="val" id="startV">0</span></label>
+    <input type="range" id="start" min="0" max="0" step="0.1" value="0">
+  </div>
+  <label>Durasi <span class="val" id="lenV">3</span> dtk</label>
+  <input type="range" id="len" min="1" max="5" step="0.1" value="3">
+
+  <div class="row">
+    <div><label>Bingkai</label>
+      <select id="fit"><option value="cover">Penuh (crop)</option><option value="contain">Utuh (ada tepi)</option></select></div>
+    <div><label>Warna latar</label><input type="color" id="bg" value="#000000"></div>
+  </div>
+  <label>Zoom</label><input type="range" id="zoom" min="0.5" max="3" step="0.01" value="1">
+  <div class="row">
+    <div><label>Geser ←→</label><input type="range" id="ox" min="-1" max="1" step="0.01" value="0"></div>
+    <div><label>Geser ↑↓</label><input type="range" id="oy" min="-1" max="1" step="0.01" value="0"></div>
+  </div>
+  <label>Teks (opsional)</label>
+  <input type="text" id="cap" maxlength="40" placeholder="Tulis teks di stiker">
+</div>
+
+<div class="card">
+  <label style="margin-top:0">2. Suara</label>
+  <select id="amode">
+    <option value="video">Suara asli video</option>
+    <option value="file">Pakai file audio / musik</option>
+    <option value="voice">Rekam suara sendiri</option>
+    <option value="none">Tanpa suara</option>
+  </select>
+  <div id="fileWrap" class="hide"><label>File audio</label><input type="file" id="afile" accept="audio/*"></div>
+  <div id="voiceWrap" class="hide"><label>Rekaman (maks 10 dtk)</label><button id="rec" class="sec">🎙 Mulai rekam</button></div>
+  <div class="hint" id="astat"></div>
+</div>
+
+<div class="card">
+  <label style="margin-top:0">3. Hasil</label>
+  <button id="exp" disabled>Buat stiker bersuara (video 512×512)</button>
+  <div class="hint" id="estat"></div>
+  <video id="out" controls playsinline class="hide"></video>
+  <div class="row hide" id="dlRow" style="margin-top:10px">
+    <button id="dlVid">⬇ Unduh video</button>
+    <button id="dlImg" class="sec">⬇ Unduh gambar diam</button>
+  </div>
+  <div class="hint">Cara pakai di WhatsApp: simpan videonya, lalu di WhatsApp buka keyboard stiker → Buat stiker → pilih video ini → pertahankan suara aslinya (jika fiturnya sudah muncul di akunmu).</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), g = cv.getContext('2d');
+let ctx, dest, bus, spk, media = null, audioBuf = null;
+let playing = false, outBlob = null, outExt = 'mp4';
+
+function ac() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    dest = ctx.createMediaStreamDestination();
+    bus = ctx.createGain(); spk = ctx.createGain();
+    bus.connect(dest); bus.connect(spk); spk.connect(ctx.destination);
+  }
+  return ctx;
+}
+function hookVideo() {
+  ac();
+  if (!media.gain) {
+    const s = ctx.createMediaElementSource(media.el);
+    media.gain = ctx.createGain();
+    s.connect(media.gain); media.gain.connect(bus);
+  }
+}
+const decode = ab => new Promise((res, rej) => ac().decodeAudioData(ab, res, rej));
+const wait = (el, ev) => new Promise(r => el.addEventListener(ev, r, { once: true }));
+
+/* ---------- gambar ---------- */
+function draw() {
+  g.fillStyle = $('bg').value; g.fillRect(0, 0, 512, 512);
+  if (!media) return;
+  const z = +$('zoom').value, ox = +$('ox').value, oy = +$('oy').value;
+  const k = $('fit').value === 'cover' ? Math.max : Math.min;
+  const s = k(512 / media.w, 512 / media.h) * z;
+  const dw = media.w * s, dh = media.h * s;
+  g.drawImage(media.el, (512 - dw) / 2 + ox * 256, (512 - dh) / 2 + oy * 256, dw, dh);
+  const t = $('cap').value.trim();
+  if (t) {
+    g.font = '800 44px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'bottom';
+    g.lineWidth = 8; g.lineJoin = 'round'; g.strokeStyle = '#000'; g.fillStyle = '#fff';
+    g.strokeText(t, 256, 496, 480); g.fillText(t, 256, 496, 480);
+  }
+}
+
+/* ---------- muat media ---------- */
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  stop(); $('estat').textContent = 'Memuat…';
+  try {
+    const url = URL.createObjectURL(f);
+    if (f.type.startsWith('video/')) {
+      const v = document.createElement('video');
+      v.playsInline = true; v.preload = 'auto'; v.src = url;
+      await wait(v, 'loadedmetadata');
+      media = { type: 'video', el: v, w: v.videoWidth, h: v.videoHeight, dur: v.duration };
+      $('startWrap').classList.remove('hide');
+      v.currentTime = 0; await wait(v, 'seeked');
+    } else {
+      const im = new Image(); im.src = url; await im.decode();
+      media = { type: 'image', el: im, w: im.naturalWidth, h: im.naturalHeight, dur: Infinity };
+      $('startWrap').classList.add('hide');
+    }
+    limits(); draw();
+    ['play', 'stop', 'exp'].forEach(i => $(i).disabled = false);
+    $('estat').textContent = '';
+  } catch (err) { $('estat').textContent = 'Gagal memuat file: ' + err.message; }
+};
+
+function limits() {
+  const len = $('len'), st = $('start');
+  if (media.type === 'video') {
+    st.max = Math.max(0, media.dur - 0.5); if (+st.value > +st.max) st.value = st.max;
+    const room = media.dur - +st.value;
+    len.max = Math.max(0.5, Math.min(5, room)); len.value = Math.min(+len.value, +len.max);
+  } else { len.max = 10; if (+len.value < 1) len.value = 3; }
+  $('startV').textContent = (+st.value).toFixed(1); $('lenV').textContent = (+len.value).toFixed(1);
+}
+$('start').oninput = async () => {
+  if (!media) return; limits();
+  if (media.type === 'video') { media.el.currentTime = +$('start').value; await wait(media.el, 'seeked'); draw(); }
+};
+$('len').oninput = limits;
+['fit', 'bg', 'zoom', 'ox', 'oy', 'cap'].forEach(i => $(i).oninput = draw);
+
+/* ---------- audio ---------- */
+$('amode').onchange = () => {
+  const m = $('amode').value;
+  $('fileWrap').classList.toggle('hide', m !== 'file');
+  $('voiceWrap').classList.toggle('hide', m !== 'voice');
+  $('astat').textContent = '';
+};
+$('afile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { audioBuf = await decode(await f.arrayBuffer()); $('astat').textContent = `Audio siap (${audioBuf.duration.toFixed(1)} dtk, dipotong sesuai durasi).`; }
+  catch { $('astat').textContent = 'Format audio tidak bisa dibaca.'; }
+};
+let mr, chunks = [], recTimer;
+$('rec').onclick = async () => {
+  if (mr && mr.state === 'recording') { mr.stop(); return; }
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+    chunks = []; mr = new MediaRecorder(st);
+    mr.ondataavailable = e => chunks.push(e.data);
+    mr.onstop = async () => {
+      clearTimeout(recTimer); st.getTracks().forEach(t => t.stop());
+      $('rec').textContent = '🎙 Rekam ulang';
+      try { audioBuf = await decode(await new Blob(chunks, { type: mr.mimeType }).arrayBuffer()); $('astat').textContent = `Rekaman siap (${audioBuf.duration.toFixed(1)} dtk).`; }
+      catch { $('astat').textContent = 'Rekaman tidak bisa diproses.'; }
+    };
+    mr.start(); $('rec').textContent = '■ Stop rekam';
+    recTimer = setTimeout(() => mr.state === 'recording' && mr.stop(), 10000);
+  } catch { $('astat').textContent = 'Izin mikrofon ditolak. Aktifkan di pengaturan browser, atau pakai file audio.'; }
+};
+
+/* ---------- putar & ekspor ---------- */
+function stop() { playing = false; }
+$('stop').onclick = stop;
+$('play').onclick = () => run(false);
+$('exp').onclick = () => run(true);
+
+async function run(exp) {
+  if (!media || playing) return;
+  const c = ac(); await c.resume();
+  const dur = +$('len').value, start = media.type === 'video' ? +$('start').value : 0;
+  let mode = $('amode').value;
+  if (mode === 'video' && media.type !== 'video') mode = 'none';
+  if ((mode === 'file' || mode === 'voice') && !audioBuf) mode = 'none';
+  playing = true; $('play').disabled = $('exp').disabled = true;
+  spk.gain.value = exp ? 0 : 1;
+
+  if (media.type === 'video') {
+    hookVideo(); media.gain.gain.value = mode === 'video' ? 1 : 0;
+    media.el.currentTime = start; await wait(media.el, 'seeked');
+  }
+  let rec, parts = [];
+  if (exp) {
+    const stream = cv.captureStream(30);
+    if (mode !== 'none') dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    const mime = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      .find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+    if (!mime) { $('estat').textContent = 'Browser ini tidak mendukung perekaman video. Coba Chrome.'; playing = false; $('play').disabled = $('exp').disabled = false; return; }
+    outExt = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+    rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2500000 });
+    rec.ondataavailable = e => e.data.size && parts.push(e.data);
+    rec.start(); $('estat').textContent = 'Merekam… tunggu ' + dur.toFixed(1) + ' detik.';
+  }
+  let bs = null;
+  if (mode === 'file' || mode === 'voice') {
+    bs = c.createBufferSource(); bs.buffer = audioBuf; bs.connect(bus);
+    bs.start(); bs.stop(c.currentTime + dur);
+  }
+  if (media.type === 'video') await media.el.play().catch(() => {});
+  const t0 = performance.now();
+  await new Promise(res => {
+    const tick = () => {
+      if (!playing) return res();
+      draw();
+      if ((performance.now() - t0) / 1000 >= dur) return res();
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  if (media.type === 'video') media.el.pause();
+  try { bs && bs.stop(); } catch {}
+  playing = false; $('play').disabled = $('exp').disabled = false;
+
+  if (exp) {
+    await new Promise(r => { rec.onstop = r; rec.stop(); });
+    outBlob = new Blob(parts, { type: rec.mimeType });
+    const o = $('out'); o.src = URL.createObjectURL(outBlob);
+    o.classList.remove('hide'); $('dlRow').classList.remove('hide');
+    $('estat').textContent = `Selesai (${(outBlob.size / 1024).toFixed(0)} KB, .${outExt}${mode === 'none' ? ', tanpa suara' : ''}).`;
+    draw();
+  }
+}
+
+function dl(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+$('dlVid').onclick = () => outBlob && dl(outBlob, 'stiker-suara.' + outExt);
+$('dlImg').onclick = () => cv.toBlob(b => b && dl(b, 'stiker.' + (b.type === 'image/webp' ? 'webp' : 'png')), 'image/webp', 0.95);
+draw();
+</script>
+</body>
+</html>

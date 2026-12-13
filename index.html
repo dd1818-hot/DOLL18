@@ -54,10 +54,10 @@
         /* ===== Trailer: tahan kartu video untuk melihat cuplikan ===== */
         .video-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
         .video-card img { -webkit-user-drag: none; }
-        .trailer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; z-index: 1; pointer-events: none; }
+        .trailer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; z-index: 1; pointer-events: none; opacity: 0; }
+        .trailer.ready { opacity: 1; }
         .trailer-badge { position: absolute; top: 8px; right: 8px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,0.45); color: #fff; font-size: 0.7rem; display: flex; align-items: center; justify-content: center; pointer-events: none; }
         .thumbnail-container.previewing .play-icon-overlay, .thumbnail-container.previewing .trailer-badge { display: none; }
-        .thumbnail-container.previewing::after { content: 'TRAILER'; position: absolute; left: 8px; bottom: 8px; z-index: 2; background: #ec4899; color: #fff; font-size: 0.65rem; font-weight: 800; letter-spacing: 1px; padding: 2px 8px; border-radius: 8px; pointer-events: none; }
 
         /* ===== Mode gelap ===== */
         html[data-theme="dark"] body { background: linear-gradient(160deg,#16080f 0%,#210d19 50%,#180a12 100%) fixed; color: #f6dbe8; }
@@ -154,51 +154,67 @@
             searchInput.focus();
         });
 
-        // Tahan kartu video (sekitar 0,5 detik) untuk memutar trailer tanpa suara. Lepas untuk berhenti.
-        // Ketuk biasa tetap membuka halaman nonton.
+        // Tekan kartu video: trailer langsung diputar tanpa suara, lepas untuk berhenti.
+        // Trailer dimuat lebih dulu saat kartunya mendekati layar, supaya muncul seketika saat ditekan.
+        // Ketuk singkat tetap membuka halaman nonton; menahan lebih dari 0,35 detik hanya untuk melihat trailer.
+        const trailerIO = ('IntersectionObserver' in window)
+            ? new IntersectionObserver(entries => {
+                entries.forEach(e => {
+                    if (!e.isIntersecting) return;
+                    trailerIO.unobserve(e.target);
+                    if (e.target._prepareTrailer) e.target._prepareTrailer();
+                });
+            }, { rootMargin: '400px' })
+            : null;
+        const saveData = !!(navigator.connection && navigator.connection.saveData);   // hemat data: jangan muat di muka
+
         function attachTrailer(card, thumb, src) {
-            const HOLD_MS = 450;     // lama menahan sebelum trailer tampil
-            const PREP_MS = 200;     // mulai memuat file sedikit lebih awal (tidak memuat kalau hanya mengetuk/menggulir)
-            let t1 = null, t2 = null, vid = null, held = false;
+            const HOLD_NAV_MS = 350;   // ditahan selama ini = hanya lihat trailer, tidak membuka halaman
+            let vid = null, failed = false, showing = false, held = false, t0 = 0;
 
             function prepare() {
-                if (vid) return vid;
+                if (vid || failed) return vid;
                 const v = document.createElement('video');
                 v.className = 'trailer';
                 v.muted = true; v.playsInline = true; v.preload = 'auto';
                 v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
                 v.disablePictureInPicture = true;
-                v.addEventListener('error', () => { if (vid === v) stop(); });
+                v.addEventListener('error', () => { failed = true; hide(); vid = null; });
+                v.addEventListener('playing', () => v.classList.add('ready'));
                 // diulang manual: lebih andal daripada atribut loop untuk klip hasil rekaman browser
-                v.addEventListener('ended', () => { if (vid !== v) return; const p = v.play(); if (p && p.catch) p.catch(() => {}); });
+                v.addEventListener('ended', () => { if (!showing) return; const p = v.play(); if (p && p.catch) p.catch(() => {}); });
                 v.src = src;
                 vid = v;
                 return v;
             }
-            function stop() {
-                clearTimeout(t1); clearTimeout(t2);
-                const v = vid;
-                vid = null;
-                if (v) { v.pause(); v.removeAttribute('src'); v.load(); v.remove(); }
-                thumb.classList.remove('previewing');
-            }
             function show() {
-                held = true;
                 const v = prepare();
-                thumb.appendChild(v);
+                if (!v) return;
+                showing = true;
                 thumb.classList.add('previewing');
+                if (v.parentNode !== thumb) thumb.appendChild(v);
+                try { v.currentTime = 0; } catch (e) {}
+                if (v.readyState >= 2) v.classList.add('ready');   // sudah termuat: gambar langsung tampil
                 const p = v.play();
-                if (p && p.catch) p.catch(() => { if (vid === v) stop(); });
+                if (p && p.catch) p.catch(() => { if (vid === v) hide(); });
             }
+            function hide() {
+                showing = false;
+                thumb.classList.remove('previewing');
+                if (vid) { vid.pause(); vid.classList.remove('ready'); vid.remove(); }
+            }
+
+            card._prepareTrailer = prepare;
+            if (trailerIO && !saveData) trailerIO.observe(card);
 
             card.addEventListener('pointerdown', e => {
                 if (e.pointerType === 'mouse' && e.button !== 0) return;
-                stop();
                 held = false;
-                t1 = setTimeout(prepare, PREP_MS);
-                t2 = setTimeout(show, HOLD_MS);
+                t0 = Date.now();
+                show();
             });
-            ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => card.addEventListener(t, stop));
+            card.addEventListener('pointerup', () => { if (showing && Date.now() - t0 >= HOLD_NAV_MS) held = true; hide(); });
+            ['pointercancel', 'pointerleave'].forEach(t => card.addEventListener(t, hide));
             // setelah menahan lama, jangan ikut membuka halaman nonton saat jari dilepas
             card.addEventListener('click', e => { if (held) { e.preventDefault(); held = false; } });
             card.addEventListener('contextmenu', e => e.preventDefault());

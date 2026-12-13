@@ -223,7 +223,7 @@
             <input type="text" id="clip-start" placeholder="contoh: 1:30. Kosong = otomatis" autocomplete="off">
             <label for="clip">Trailer / cuplikan (opsional)</label>
             <input type="file" id="clip" accept="video/*">
-            <div class="hint">Pilih video penuh dari HP atau komputermu, lalu trailer 5 detik dibuat otomatis di browser ini (tanpa suara, tidak ada yang diunggah ke pihak lain). Atau pilih klip jadi (maks 12 detik dan 8 MB). Diputar di beranda saat kartu video ditahan. Mau menentukan bagian trailernya? Isi kolom "mulai dari" dulu sebelum memilih file.</div>
+            <div class="hint">Pilih video penuh dari HP atau komputermu, lalu trailer 10 detik dibuat otomatis di browser ini (tanpa suara, tidak ada yang diunggah ke pihak lain). Atau pilih klip jadi (maks 15 detik dan 8 MB). Diputar di beranda saat kartu video ditahan. Mau menentukan bagian trailernya? Isi kolom "mulai dari" dulu sebelum memilih file.</div>
             <video id="clip-preview" class="preview" muted loop playsinline controls></video>
 
             <button type="submit" class="btn"><i class="fas fa-plus"></i> Tambah ke Daftar</button>
@@ -341,11 +341,11 @@
         });
 
         // ===== Trailer (klip pendek) =====
-        // Pilih klip jadi (maks 12 detik) atau video penuh. Video penuh dipotong otomatis jadi trailer 5 detik
+        // Pilih klip jadi (maks 15 detik) atau video penuh. Video penuh dipotong otomatis jadi trailer 10 detik
         // langsung di browser ini (tidak ada yang diunggah ke pihak lain).
         const MAX_CLIP = 8 * 1024 * 1024;
-        const CLIP_MAX_SEC = 12;     // klip sependek ini dipakai apa adanya
-        const CLIP_AUTO_SEC = 5;     // panjang trailer otomatis
+        const CLIP_MAX_SEC = 15;     // klip sependek ini dipakai apa adanya
+        const CLIP_AUTO_SEC = 10;    // panjang trailer otomatis
         const clipInput = document.getElementById('clip');
         const clipStartInput = document.getElementById('clip-start');
         const clipPreview = document.getElementById('clip-preview');
@@ -400,13 +400,18 @@
                 const h = Math.max(2, Math.round(video.videoHeight * scale / 2) * 2);
                 const canvas = document.createElement('canvas');
                 canvas.width = w; canvas.height = h;
-                const ctx = canvas.getContext('2d');
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
                 const rec = new MediaRecorder(canvas.captureStream(24), { mimeType: type, videoBitsPerSecond: 800000 });
                 const chunks = [];
                 rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
                 rec.onerror = () => finish(new Error('Gagal merekam trailer.'));
 
                 let done = false, raf = 0;
+                let sawContent = false, frameNo = 0;       // apakah ada gambar yang tidak hitam?
+                const probePts = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+                // video ditaruh (tak terlihat) di halaman supaya HP tidak menunda penggambaran framenya
+                video.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+                document.body.appendChild(video);
                 const endAt = startSec + lenSec;
                 const guard = setTimeout(() => finish(new Error('Pembuatan trailer terlalu lama. Coba lagi atau pakai klip jadi.')), (lenSec + 25) * 1000);
 
@@ -416,13 +421,24 @@
                     clearTimeout(guard);
                     cancelAnimationFrame(raf);
                     video.pause();
+                    video.remove();
                     if (err) { try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {} return reject(err); }
+                    if (!sawContent) {
+                        try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {}
+                        return reject(new Error('Gambar video yang terekam hitam semua. HP atau browser ini tidak bisa memotong video itu. Coba video lain, atau pakai klip jadi.'));
+                    }
                     rec.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
                     try { rec.stop(); } catch (e) { reject(e); }
                 }
                 function draw() {
                     if (done) return;
                     ctx.drawImage(video, 0, 0, w, h);
+                    if (!sawContent && frameNo++ % 6 === 0) {
+                        for (const [px, py] of probePts) {
+                            const d = ctx.getImageData(Math.floor(w * px), Math.floor(h * py), 1, 1).data;
+                            if (d[0] + d[1] + d[2] > 40) { sawContent = true; break; }
+                        }
+                    }
                     if (onProgress) onProgress(Math.min(lenSec, Math.max(0, video.currentTime - startSec)));
                     if (video.currentTime >= endAt || video.ended) return finish();
                     raf = requestAnimationFrame(draw);
